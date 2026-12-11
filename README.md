@@ -2,6 +2,16 @@
 
 Aplikasi web PHP satu file (`index.php`) untuk melacak kapan komponen motor perlu diservis. Tanpa database, tanpa login — cukup buka di browser.
 
+## Tangkapan layar
+
+**Desktop**
+
+<img src="screenshots/desktop.png" alt="Tampilan desktop: formulir data motor dan tabel hasil jadwal servis" width="860">
+
+**Mobile** (tabel berubah menjadi kartu)
+
+<img src="screenshots/mobile.png" alt="Tampilan mobile: kartu komponen dengan sisa jarak, perkiraan tanggal, dan status" width="300">
+
 ## Masalah & pengguna
 
 Pengendara motor harian, pengemudi ojek online, dan kurir sering lupa kapan terakhir mengganti oli, filter, atau kampas rem. Jadwal servis punya dua ukuran sekaligus — jarak tempuh dan waktu — sehingga sulit dipantau:

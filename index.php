@@ -677,6 +677,7 @@ $totalComponents = count($items);
         .card { padding: 16px; }
         .grid3 { grid-template-columns: 1fr; }
         table { min-width: 0; }
+        caption { display: block; }
         thead { display: none; }
         table, tbody, tr, td { display: block; width: 100%; }
         tr {
