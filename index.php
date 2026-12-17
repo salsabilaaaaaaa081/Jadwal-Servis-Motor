@@ -3,7 +3,21 @@ declare(strict_types=1);
 
 date_default_timezone_set('Asia/Makassar');
 
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
 const APP_TZ = 'Asia/Makassar';
+
+/** Aturan batas (diuji dengan Boundary Value Analysis): nama komponen maksimal 30 karakter. */
+const MAX_NAME_LENGTH = 30;
+
+/** Hitung panjang teks dalam karakter (bukan byte), tanpa bergantung pada ekstensi mbstring. */
+function textLength(string $text): int
+{
+    $count = preg_match_all('/./us', $text);
+    return $count === false ? strlen($text) : $count;
+}
 
 /** Escape a value for HTML output. */
 function h($value): string
@@ -205,6 +219,11 @@ function parseComponents(
             $errors[] = 'Baris ' . $lineNo . ': nama komponen tidak boleh kosong.';
             continue;
         }
+        if (textLength($name) > MAX_NAME_LENGTH) {
+            $errors[] = 'Baris ' . $lineNo . ': nama komponen maksimal ' . MAX_NAME_LENGTH
+                . ' karakter (sekarang ' . textLength($name) . ' karakter).';
+            continue;
+        }
 
         $intKm = parseNum($parts[1]);
         $intMonth = parseNum($parts[2]);
@@ -359,6 +378,59 @@ function summarize(array $items): array
     ];
 }
 
+/**
+ * Fitur 2 — Catat servis selesai.
+ * Perbarui baris komponen $doneName: km terakhir = odometer sekarang,
+ * tanggal terakhir = hari ini. Baris lain tidak diubah.
+ */
+function markComponentDone(string $text, string $doneName, float $odometer, DateTimeImmutable $today): ?string
+{
+    $lines = preg_split('/\r\n|\r|\n/', $text);
+    $found = false;
+    foreach ($lines as $i => $line) {
+        if (trim($line) === '') {
+            continue;
+        }
+        $parts = array_map('trim', explode(';', $line));
+        if (count($parts) >= 5 && $parts[0] === $doneName) {
+            $parts[3] = (string) (int) round($odometer);
+            $parts[4] = $today->format('Y-m-d');
+            $lines[$i] = implode('; ', $parts);
+            $found = true;
+        }
+    }
+    return $found ? implode("\n", $lines) : null;
+}
+
+/** Fitur 3 (bagian ekspor) — kirim jadwal sebagai berkas CSV lalu berhenti. */
+function exportCsv(array $items): void
+{
+    header('Content-Type: text/csv; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="jadwal-servis-motor.csv"');
+    $out = fopen('php://output', 'w');
+    fwrite($out, "\xEF\xBB\xBF"); // BOM agar Excel membaca UTF-8 dengan benar
+    fputcsv($out, ['Komponen', 'Interval km', 'Interval bulan', 'Servis terakhir (km)',
+        'Servis terakhir (tanggal)', 'Sisa jarak (km)', 'Perkiraan tanggal servis',
+        'Sisa hari', 'Penyebab', 'Status', 'Perkiraan biaya (Rp)'], ';', '"', '\\');
+    foreach ($items as $item) {
+        fputcsv($out, [
+            $item['name'],
+            $item['int_km'],
+            $item['int_month'],
+            (int) round((float) $item['last_km']),
+            $item['last_date']->format('Y-m-d'),
+            $item['remaining_km'] === null ? '' : (int) round((float) $item['remaining_km']),
+            $item['due_date']->format('Y-m-d'),
+            $item['days'],
+            $item['cause'],
+            $item['status']['label'],
+            $item['cost'] === null ? '' : (int) round((float) $item['cost']),
+        ], ';', '"', '\\');
+    }
+    fclose($out);
+    exit;
+}
+
 /* ------------------------------------------------------------------ */
 /* Request handling                                                    */
 /* ------------------------------------------------------------------ */
@@ -371,6 +443,11 @@ $items = [];
 $errors = [];
 $summary = null;
 $showResults = false;
+$notice = null;
+$filterQ = '';
+$filterStatus = '';
+$displayItems = [];
+$history = isset($_SESSION['history']) && is_array($_SESSION['history']) ? $_SESSION['history'] : [];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $isDemo = false;
@@ -402,10 +479,45 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $errors[] = 'Daftar komponen masih kosong. Isi minimal satu baris komponen.';
     }
 
+    $action = isset($_POST['action']) && is_string($_POST['action']) ? $_POST['action'] : 'hitung';
+    $filterQ = isset($_POST['q']) && is_string($_POST['q']) ? trim($_POST['q']) : '';
+    $filterStatus = isset($_POST['status']) && is_string($_POST['status']) ? trim($_POST['status']) : '';
+
+    if ($action === 'hapus_riwayat') {
+        $_SESSION['history'] = [];
+        $history = [];
+        $notice = 'Riwayat servis telah dihapus.';
+    }
+
     if (!$errors) {
         $parsed = parseComponents($form['components'], (float) $odometer, $today, (float) $kmPerDay);
         $items = $parsed['items'];
         $errors = $parsed['errors'];
+
+        if (!$errors && $action === 'selesai') {
+            $doneName = isset($_POST['done_name']) && is_string($_POST['done_name']) ? trim($_POST['done_name']) : '';
+            $updated = markComponentDone($form['components'], $doneName, (float) $odometer, $today);
+            if ($updated !== null) {
+                $form['components'] = $updated;
+                $parsed = parseComponents($updated, (float) $odometer, $today, (float) $kmPerDay);
+                $items = $parsed['items'];
+                $errors = $parsed['errors'];
+                $history[] = [
+                    'name' => $doneName,
+                    'date' => $today->format('Y-m-d'),
+                    'km' => (int) round((float) $odometer),
+                ];
+                $_SESSION['history'] = $history;
+                $notice = 'Servis "' . $doneName . '" dicatat selesai pada '
+                    . formatTanggalId($today) . ' (' . formatKm((float) $odometer)
+                    . ' km). Jadwal berikutnya sudah dihitung ulang.';
+            }
+        }
+
+        if (!$errors && $action === 'export') {
+            exportCsv($items);
+        }
+
         if (!$errors) {
             $showResults = true;
             $summary = summarize($items);
@@ -427,6 +539,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $totalComponents = count($items);
+
+// Fitur 3 (bagian cari/filter): saring tampilan tanpa mengubah ringkasan keseluruhan.
+$displayItems = $items;
+if ($filterQ !== '' || $filterStatus !== '') {
+    $displayItems = array_values(array_filter($items, static function (array $item) use ($filterQ, $filterStatus): bool {
+        if ($filterStatus !== '' && $item['status']['label'] !== $filterStatus) {
+            return false;
+        }
+        if ($filterQ !== '' && stripos($item['name'], $filterQ) === false) {
+            return false;
+        }
+        return true;
+    }));
+}
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -672,6 +798,28 @@ $totalComponents = count($items);
     .empty strong { display: block; color: var(--text); margin-bottom: 4px; }
     footer { margin-top: 22px; color: var(--muted); font-size: .82rem; text-align: center; }
     .legend { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    .notice {
+        margin: 0 0 18px; padding: 14px 16px; border-radius: var(--radius);
+        background: var(--safe-bg); color: var(--safe);
+        border: 1px solid color-mix(in srgb, var(--safe) 30%, transparent);
+        font-size: .92rem;
+    }
+    .features { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; padding: 0; list-style: none; }
+    .features li {
+        padding: 6px 12px; border-radius: 999px; font-size: .82rem; font-weight: 600;
+        background: var(--accent-soft); color: var(--accent);
+    }
+    .toolbar {
+        display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-bottom: 16px;
+    }
+    .toolbar .grow { flex: 1 1 220px; }
+    .toolbar select {
+        width: 100%; padding: 10px 12px; border: 1px solid var(--line);
+        border-radius: 10px; background: var(--panel-alt); color: var(--text); font: inherit;
+    }
+    .btn-small { padding: 7px 13px; font-size: .84rem; border-radius: 8px; }
+    .history-list { margin: 0; padding-left: 20px; }
+    .history-list li + li { margin-top: 4px; }
     @media (max-width: 760px) {
         body { padding: 18px 12px 40px; }
         .card { padding: 16px; }
@@ -718,9 +866,19 @@ $totalComponents = count($items);
         <span class="badge">Tanpa database · Tanpa login</span>
     </header>
 
+    <ul class="features">
+        <li>1 · Jadwal servis otomatis</li>
+        <li>2 · Catat servis selesai + riwayat</li>
+        <li>3 · Cari/filter status + ekspor CSV</li>
+    </ul>
+
+    <?php if ($notice): ?>
+        <div class="notice" role="status"><?= h($notice) ?></div>
+    <?php endif; ?>
+
     <section class="card">
         <h2>Data motor &amp; komponen</h2>
-        <p class="hint">Satu komponen per baris: <b>Nama; Interval km; Interval bulan; Km terakhir servis; Tanggal terakhir servis; Biaya (opsional)</b>. Isi 0 pada interval yang tidak dipakai. Tanggal boleh <code>YYYY-MM-DD</code> atau <code>DD/MM/YYYY</code>.</p>
+        <p class="hint">Satu komponen per baris: <b>Nama; Interval km; Interval bulan; Km terakhir servis; Tanggal terakhir servis; Biaya (opsional)</b>. Nama komponen maksimal <b>30 karakter</b>. Isi 0 pada interval yang tidak dipakai. Tanggal boleh <code>YYYY-MM-DD</code> atau <code>DD/MM/YYYY</code>.</p>
 
         <?php if ($errors): ?>
             <div class="errors" role="alert">
@@ -804,7 +962,29 @@ $totalComponents = count($items);
                 </div>
             </div>
 
-            <?php if ($items): ?>
+            <form method="post" action="index.php" class="toolbar">
+                <input type="hidden" name="odometer" value="<?= h($form['odometer']) ?>">
+                <input type="hidden" name="km_per_day" value="<?= h($form['km_per_day']) ?>">
+                <input type="hidden" name="today" value="<?= h($form['today']) ?>">
+                <input type="hidden" name="components" value="<?= h($form['components']) ?>">
+                <div class="grow">
+                    <label for="q">Cari komponen</label>
+                    <input type="text" id="q" name="q" value="<?= h($filterQ) ?>" placeholder="mis. oli">
+                </div>
+                <div>
+                    <label for="status">Filter status</label>
+                    <select id="status" name="status">
+                        <option value="">Semua status</option>
+                        <?php foreach (['Terlambat', 'Segera', 'Bulan ini', 'Aman'] as $st): ?>
+                            <option value="<?= h($st) ?>"<?= $filterStatus === $st ? ' selected' : '' ?>><?= h($st) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <button type="submit" name="action" value="filter" class="btn btn-secondary">Terapkan</button>
+                <button type="submit" name="action" value="export" class="btn btn-secondary">Ekspor CSV</button>
+            </form>
+
+            <?php if ($displayItems): ?>
                 <div class="table-wrap">
                     <table>
                         <caption>Diurutkan dari yang paling mendesak. “Sisa jarak” negatif berarti sudah melewati batas km.</caption>
@@ -814,10 +994,11 @@ $totalComponents = count($items);
                                 <th scope="col">Sisa jarak</th>
                                 <th scope="col">Perkiraan tanggal</th>
                                 <th scope="col">Status</th>
+                                <th scope="col">Aksi</th>
                             </tr>
                         </thead>
                         <tbody>
-                        <?php foreach ($items as $item): ?>
+                        <?php foreach ($displayItems as $item): ?>
                             <tr>
                                 <td class="comp" data-label="Komponen">
                                     <div class="comp-name"><?= h($item['name']) ?></div>
@@ -851,6 +1032,16 @@ $totalComponents = count($items);
                                 <td data-label="Status">
                                     <span class="pill <?= h($item['status']['class']) ?>"><?= h($item['status']['label']) ?></span>
                                 </td>
+                                <td data-label="Aksi">
+                                    <form method="post" action="index.php">
+                                        <input type="hidden" name="odometer" value="<?= h($form['odometer']) ?>">
+                                        <input type="hidden" name="km_per_day" value="<?= h($form['km_per_day']) ?>">
+                                        <input type="hidden" name="today" value="<?= h($form['today']) ?>">
+                                        <input type="hidden" name="components" value="<?= h($form['components']) ?>">
+                                        <input type="hidden" name="done_name" value="<?= h($item['name']) ?>">
+                                        <button type="submit" name="action" value="selesai" class="btn btn-secondary btn-small">✓ Servis selesai</button>
+                                    </form>
+                                </td>
                             </tr>
                         <?php endforeach; ?>
                         </tbody>
@@ -865,8 +1056,8 @@ $totalComponents = count($items);
                 </div>
             <?php else: ?>
                 <div class="empty">
-                    <strong>Belum ada komponen yang bisa dihitung.</strong>
-                    Lengkapi daftar komponen lalu tekan “Hitung jadwal servis”.
+                    <strong>Tidak ada komponen yang cocok.</strong>
+                    Ubah kata kunci/status filter, atau lengkapi daftar komponen lalu tekan “Hitung jadwal servis”.
                 </div>
             <?php endif; ?>
         </section>
@@ -876,6 +1067,25 @@ $totalComponents = count($items);
                 <strong>Hasil akan muncul di sini.</strong>
                 Isi data di atas lalu tekan “Hitung jadwal servis”, atau klik “Coba data contoh” untuk melihat demo lengkap dengan 6 komponen.
             </div>
+        </section>
+    <?php endif; ?>
+
+    <?php if ($history): ?>
+        <section class="card">
+            <h2>Riwayat servis</h2>
+            <p class="hint">Tercatat dari tombol “✓ Servis selesai” selama sesi browser ini (tanpa login, tanpa database).</p>
+            <ul class="history-list">
+                <?php foreach (array_reverse($history) as $entry): ?>
+                    <li><b><?= h($entry['name']) ?></b> — <?= h(formatTanggalId(parseDateFlexible($entry['date']))) ?> pada <?= h(formatKm((float) $entry['km'])) ?> km</li>
+                <?php endforeach; ?>
+            </ul>
+            <form method="post" action="index.php" class="actions">
+                <input type="hidden" name="odometer" value="<?= h($form['odometer']) ?>">
+                <input type="hidden" name="km_per_day" value="<?= h($form['km_per_day']) ?>">
+                <input type="hidden" name="today" value="<?= h($form['today']) ?>">
+                <input type="hidden" name="components" value="<?= h($form['components']) ?>">
+                <button type="submit" name="action" value="hapus_riwayat" class="btn btn-secondary btn-small">Hapus riwayat</button>
+            </form>
         </section>
     <?php endif; ?>
 
