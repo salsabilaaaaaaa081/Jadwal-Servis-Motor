@@ -1,0 +1,29 @@
+[
+  {
+    "id": "BVA-1",
+    "panjang": 29,
+    "nama": "Aki kering motor matic harian",
+    "masukan": "Aki kering motor matic harian; 10000; 12; 39450; 2026-06-17; 85000",
+    "http": 200,
+    "diterima": true,
+    "pesan_galat": null
+  },
+  {
+    "id": "BVA-2",
+    "panjang": 30,
+    "nama": "Filter udara mesin motor matic",
+    "masukan": "Filter udara mesin motor matic; 10000; 12; 39450; 2026-06-17; 85000",
+    "http": 200,
+    "diterima": true,
+    "pesan_galat": null
+  },
+  {
+    "id": "BVA-3",
+    "panjang": 31,
+    "nama": "Busi iridium motor matic harian",
+    "masukan": "Busi iridium motor matic harian; 10000; 12; 39450; 2026-06-17; 85000",
+    "http": 200,
+    "diterima": false,
+    "pesan_galat": "nama komponen maksimal 30 karakter (sekarang 31 karakter)"
+  }
+]
