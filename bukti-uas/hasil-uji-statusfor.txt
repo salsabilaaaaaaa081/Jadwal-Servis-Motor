@@ -1,0 +1,12 @@
+Uji jalur independen statusFor() - Jadwal Servis Motor
+==============================================================================
+ID      days  Diharapkan             Aktual                 Simpul         Status
+------------------------------------------------------------------------------
+J1        -1  Terlambat (st-overdue) Terlambat (st-overdue) 1-2-3-9        LULUS
+J2         0  Segera (st-soon)       Segera (st-soon)       1-2-4-5-9      LULUS
+J2b        7  Segera (st-soon)       Segera (st-soon)       1-2-4-5-9      LULUS
+J3         8  Bulan ini (st-month)   Bulan ini (st-month)   1-2-4-6-7-9    LULUS
+J3b       30  Bulan ini (st-month)   Bulan ini (st-month)   1-2-4-6-7-9    LULUS
+J4        31  Aman (st-safe)         Aman (st-safe)         1-2-4-6-8-9    LULUS
+------------------------------------------------------------------------------
+Hasil: 6/6 kasus lulus; 4/4 jalur independen terlewati.
